@@ -8,7 +8,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
+          java-version: 25
       - run: |
           mkdir -p src/main/java/com/mapbot src/main/resources/assets/mapbot/lang gradle/wrapper
           mv *.java src/main/java/com/mapbot/
