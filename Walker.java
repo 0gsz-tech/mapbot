@@ -19,6 +19,7 @@ public class Walker {
     private BlockPos goal;
     private int index, ticks;
     public boolean jumping;
+    public boolean freeze; // не крутим камеру, пока ставим блоки
 
     public void reset() {
         path = null;
@@ -152,6 +153,11 @@ public class Walker {
             return true;
         }
 
+        if (!freeze) { // плавно поворачиваем камеру по ходу движения
+            double turn = Math.max(-12, Math.min(12, diff * 0.3));
+            player.setYRot(player.getYRot() + (float) turn);
+            diff -= turn;
+        }
         int step = (int) Math.round(diff / 45); // -4..4, плюс = вправо
         mc.options.keyUp.setDown(Math.abs(step) <= 1);
         mc.options.keyDown.setDown(Math.abs(step) >= 3);

@@ -25,6 +25,7 @@ public class Bot {
     private final Walker walker = new Walker();
     private final Set<BlockPos> skipped = new HashSet<>(); // куда не смогли дойти
     private BlockPos lastTarget;
+    private int quiet;
     private int idle, skipTimer;
     private final Set<Item> exhausted = new HashSet<>(); // в сундуках больше нет запаса
     private boolean opened;
@@ -117,6 +118,8 @@ public class Bot {
         }
         if (missing.isEmpty()) return;
 
+        walker.freeze = quiet > 0;
+        if (quiet > 0) quiet--;
         Vec3 pos = player.position();
         BlockPos target = null;
         double best = Double.MAX_VALUE;
@@ -189,7 +192,7 @@ public class Bot {
             missing.remove(target);
             placed++;
         }
-        if (placed > 0) cooldown = MapBot.delay;
+        if (placed > 0) { cooldown = MapBot.delay; quiet = 8; }
         return false;
     }
 
