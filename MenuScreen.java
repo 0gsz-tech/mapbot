@@ -42,6 +42,14 @@ public class MenuScreen extends Screen {
             MapBot.perStep = MapBot.perStep % 9 + 1;
             rebuildWidgets();
         });
+        button(6, "Идти за блоками, когда осталось: " + MapBot.refillAt, () -> {
+            int[] values = {0, 16, 64, 128, 256, 512};
+            int next = 0;
+            for (int i = 0; i < values.length; i++)
+                if (values[i] == MapBot.refillAt) next = (i + 1) % values.length;
+            MapBot.refillAt = values[next];
+            rebuildWidgets();
+        });
         button(5, "Убрать выделение", () -> {
             MapBot.pos1 = MapBot.pos2 = null;
             rebuildWidgets();

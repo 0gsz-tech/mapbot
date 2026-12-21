@@ -22,6 +22,11 @@ public class Bot {
     private int wait, scanTimer, chestTime, stuck, cooldown, swapSlot;
     private BlockPos chest;
     private Item wanted;
+    private final Walker walker = new Walker();
+    private final Set<BlockPos> skipped = new HashSet<>(); // куда не смогли дойти
+    private BlockPos lastTarget;
+    private int idle, skipTimer;
+    private final Set<Item> exhausted = new HashSet<>(); // в сундуках больше нет запаса
     private boolean opened;
     private final List<BlockPos> missing = new ArrayList<>();
     private final Set<BlockPos> visited = new HashSet<>();
@@ -38,6 +43,9 @@ public class Bot {
         wanted = null;
         visited.clear();
         unavailable.clear();
+        exhausted.clear();
+        skipped.clear();
+        walker.reset();
         MapBot.say("Старт");
     }
 
@@ -82,6 +90,7 @@ public class Bot {
 
         if (--scanTimer <= 0) { scan(mc, schem); scanTimer = 40; }
         missing.removeIf(p -> !needs(mc, schem, p));
+        if (++skipTimer > 600) { skipped.clear(); skipTimer = 0; }
 
         if (chest != null) { refill(mc, schem, inChest); return; }
 
@@ -92,13 +101,12 @@ public class Bot {
         }
 
         // принтер: ставим всё, до чего достаём, даже на ходу
-        if (!inChest && print(mc, schem)) return;
+        if (!inChest && !walker.jumping && print(mc, schem)) return;
 
         // какой-то блок кончился: сразу идём за ним в сундуки
-        if (scanTimer % 10 == 0 && player.getInventory().getFreeSlot() >= 0) {
-            for (BlockPos p : missing) {
-                Item need = item(schem, p);
-                if (find(player, need) >= 0) continue;
+        if (!walker.jumping && scanTimer % 10 == 0 && player.getInventory().getFreeSlot() >= 0) {
+            for (Item need : needed(schem).keySet()) {
+                if (!low(player, schem, need)) continue;
                 if (!MapBot.containers().isEmpty()) {
                     wanted = need;
                     nextChest(mc, schem);
@@ -110,30 +118,30 @@ public class Bot {
         if (missing.isEmpty()) return;
 
         Vec3 pos = player.position();
-        BlockPos target = null, under = null;
+        BlockPos target = null;
         double best = Double.MAX_VALUE;
         boolean haveItems = false;
         for (BlockPos p : missing) {
             if (find(player, item(schem, p)) < 0) continue;
             haveItems = true;
-            if (support(mc, p) == null) continue;
-            if (blocked(mc, schem, p)) { under = p; continue; }
-            double d = p.distToCenterSqr(pos);
+            if (skipped.contains(p) || support(mc, p) == null) continue;
+            // сначала нижние слои, потом ближайшие
+            double d = p.getY() * 100000.0 + p.distToCenterSqr(pos);
             if (d < best) { best = d; target = p; }
         }
 
         if (target != null) {
-            if (player.getEyePosition().distanceTo(Vec3.atCenterOf(target)) > 3.5) walk(mc, Vec3.atCenterOf(target));
-        } else if (under != null) { // стоим на месте блока: отходим
-            Vec3 c = Vec3.atCenterOf(under);
-            Vec3 away = new Vec3(pos.x - c.x, 0, pos.z - c.z);
-            if (away.lengthSqr() < 0.01) away = new Vec3(1, 0, 0);
-            if (!move(mc, pos.add(away))) move(mc, pos.subtract(away));
+            idle = target.equals(lastTarget) ? idle + 1 : 0;
+            lastTarget = target;
+            if (!walker.go(mc, target, 3.8) || (idle > 300 && !walker.jumping)) {
+                skipped.add(target);
+                walker.reset();
+            }
         } else if (!haveItems) {
             wanted = item(schem, missing.get(0));
             nextChest(mc, schem);
         } else {
-            MapBot.say("Остальные блоки не на что поставить");
+            MapBot.say("Не могу дойти или не на что поставить остальные блоки");
             stop(mc);
         }
     }
@@ -191,7 +199,7 @@ public class Bot {
         Level schem = schematic();
         if (schem == null || mc.player == null) return map;
         BlockPos c = mc.player.blockPosition();
-        for (BlockPos p : BlockPos.betweenClosed(c.offset(-64, -3, -64), c.offset(64, 2, 64))) {
+        for (BlockPos p : BlockPos.betweenClosed(c.offset(-64, -8, -64), c.offset(64, 8, 64))) {
             Item item = item(schem, p);
             if (item != Items.AIR && mc.level.getBlockState(p).canBeReplaced()) map.merge(item, 1, Integer::sum);
         }
@@ -210,7 +218,7 @@ public class Bot {
     private void scan(Minecraft mc, Level schem) {
         missing.clear();
         BlockPos c = mc.player.blockPosition();
-        for (BlockPos p : BlockPos.betweenClosed(c.offset(-64, -3, -64), c.offset(64, 2, 64))) {
+        for (BlockPos p : BlockPos.betweenClosed(c.offset(-64, -8, -64), c.offset(64, 8, 64))) {
             if (needs(mc, schem, p)) missing.add(p.immutable());
         }
     }
@@ -219,6 +227,23 @@ public class Bot {
         for (int i = 0; i < 36; i++)
             if (player.getInventory().getItem(i).is(item)) return i;
         return -1;
+    }
+
+    private Map<Item, Integer> needed(Level schem) {
+        Map<Item, Integer> map = new LinkedHashMap<>();
+        for (BlockPos p : missing) map.merge(item(schem, p), 1, Integer::sum);
+        return map;
+    }
+
+    // пора ли идти за этим блоком
+    private boolean low(LocalPlayer player, Level schem, Item item) {
+        int have = 0;
+        for (int i = 0; i < 36; i++) {
+            var s = player.getInventory().getItem(i);
+            if (s.is(item)) have += s.getCount();
+        }
+        int limit = exhausted.contains(item) ? 0 : MapBot.refillAt;
+        return have <= limit && have < needed(schem).getOrDefault(item, 0);
     }
 
     private void nextChest(Minecraft mc, Level schem) {
@@ -236,8 +261,9 @@ public class Bot {
         chestTime = 0;
         if (chest != null) return;
         if (sources.isEmpty()) { MapBot.say("Выдели стрелой область с сундуками (левый и правый клик)"); stop(mc); return; }
-        // обошли все сундуки, а блока нет
-        if (wanted != null && unavailable.add(wanted))
+        // обошли все сундуки: если блок ещё есть в инвентаре, достраиваем им
+        if (wanted != null && find(mc.player, wanted) >= 0) exhausted.add(wanted);
+        else if (wanted != null && unavailable.add(wanted))
             MapBot.say("Нет в сундуках: " + wanted.getName(wanted.getDefaultInstance()).getString());
         wanted = null;
         visited.clear();
@@ -252,9 +278,9 @@ public class Bot {
                     .anyMatch(s -> s.container != player.getInventory() && !s.getItem().isEmpty());
             if (!loaded && ++chestTime < 8) return;
             Map<Item, Integer> need = new HashMap<>();
-            for (BlockPos p : missing) need.merge(item(schem, p), 1, Integer::sum);
+            need.putAll(needed(schem));
             int limit = Math.max(1, 32 / Math.max(1, need.size())) * 64;
-            need.replaceAll((k, v) -> Math.min(v, limit));
+            need.replaceAll((k, v) -> Math.min(v, Math.max(limit, MapBot.refillAt + 64)));
             for (int i = 0; i < 36; i++) {
                 var s = player.getInventory().getItem(i);
                 need.computeIfPresent(s.getItem(), (k, v) -> v - s.getCount());
@@ -276,8 +302,8 @@ public class Bot {
         }
         if (opened || ++chestTime > 600) { finishChest(); return; } // не дошли или окно закрылось
         Vec3 center = Vec3.atCenterOf(chest);
-        if (player.getEyePosition().distanceTo(center) > 4.0) {
-            walk(mc, center);
+        if (walker.jumping || player.getEyePosition().distanceTo(center) > 4.0) {
+            if (!walker.go(mc, chest, 3.8)) { MapBot.say("Не могу дойти до сундука"); finishChest(); }
         } else {
             selectNonBlock(player);
             mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND,
@@ -296,47 +322,10 @@ public class Bot {
         visited.add(chest);
         chest = null;
         wait = 1;
-        if (wanted != null && find(Minecraft.getInstance().player, wanted) >= 0) {
+        Level schem = schematic();
+        if (wanted != null && schem != null && !low(Minecraft.getInstance().player, schem, wanted)) {
             wanted = null;
             visited.clear();
-        }
-    }
-
-    // защита от падения: под точкой должен быть блок не ниже чем на 2
-    private boolean safe(Minecraft mc, Vec3 p) {
-        BlockPos b = BlockPos.containing(p);
-        for (int i = 0; i <= 2; i++)
-            if (!mc.level.getBlockState(b.below(i)).getCollisionShape(mc.level, b.below(i)).isEmpty()) return true;
-        return false;
-    }
-
-    // идём клавишами WASD относительно взгляда, камеру не трогаем
-    private boolean move(Minecraft mc, Vec3 to) {
-        LocalPlayer player = mc.player;
-        double want = Math.toDegrees(Math.atan2(player.getX() - to.x, to.z - player.getZ()));
-        double diff = ((want - player.getYRot()) % 360 + 540) % 360 - 180;
-        int step = (int) Math.round(diff / 45); // -4..4, плюс = вправо
-        double yaw = Math.toRadians(player.getYRot() + step * 45);
-        if (!safe(mc, player.position().add(-Math.sin(yaw) * 0.8, 0, Math.cos(yaw) * 0.8))) return false;
-        mc.options.keyUp.setDown(Math.abs(step) <= 1);
-        mc.options.keySprint.setDown(Math.abs(step) <= 1);
-        mc.options.keyDown.setDown(Math.abs(step) >= 3);
-        mc.options.keyRight.setDown(step >= 1 && step <= 3);
-        mc.options.keyLeft.setDown(step <= -1 && step >= -3);
-        return true;
-    }
-
-    private void walk(Minecraft mc, Vec3 to) {
-        if (!move(mc, to)) {
-            MapBot.say("Впереди обрыв, останавливаюсь");
-            stop(mc);
-            return;
-        }
-        if (mc.player.horizontalCollision) {
-            mc.options.keyJump.setDown(true);
-            if (++stuck > 100) { MapBot.say("Застрял"); stop(mc); }
-        } else {
-            stuck = 0;
         }
     }
 }
