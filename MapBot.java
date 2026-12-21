@@ -9,6 +9,7 @@ import net.fabricmc.fabric.api.event.player.AttackBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
@@ -35,9 +36,16 @@ public class MapBot implements ClientModInitializer {
     public static final Set<Item> disabled = new HashSet<>();
     public static final Bot bot = new Bot();
 
-    public static void say(String text) {
+    private static long lastSay;
+
+    private static void overlay(String text) {
         Minecraft mc = Minecraft.getInstance();
-        if (mc.player != null) mc.player.displayClientMessage(Component.literal("[MapBot] " + text), false);
+        if (mc.player != null) mc.player.displayClientMessage(Component.literal(text).withStyle(ChatFormatting.GREEN, ChatFormatting.BOLD), true);
+    }
+
+    public static void say(String text) {
+        lastSay = System.currentTimeMillis();
+        overlay(text);
     }
 
     // все сундуки, бочки и шалкеры внутри выделенной области
@@ -69,6 +77,10 @@ public class MapBot implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(mc -> {
             while (menu.consumeClick()) mc.setScreen(new MenuScreen());
             bot.tick(mc);
+            // постоянная надпись, пока бот работает
+            if (bot.running && mc.level != null && mc.level.getGameTime() % 10 == 0
+                    && System.currentTimeMillis() - lastSay > 2500)
+                overlay("● Бот работает | осталось блоков: " + bot.remaining());
         });
 
         // Стрела: левый клик = точка 1, правый = точка 2

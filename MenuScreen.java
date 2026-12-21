@@ -22,8 +22,10 @@ public class MenuScreen extends Screen {
     @Override
     protected void init() {
         button(0, MapBot.bot.running ? "Остановить бота" : "Запустить бота", () -> {
-            if (MapBot.bot.running) MapBot.bot.stop(minecraft);
-            else MapBot.bot.start();
+            if (MapBot.bot.running) {
+                MapBot.bot.stop(minecraft);
+                MapBot.say("Стоп");
+            } else MapBot.bot.start();
             onClose();
         });
         button(1, "Список блоков", () -> minecraft.setScreen(new Blocks()));

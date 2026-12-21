@@ -26,6 +26,10 @@ public class Bot {
     private final Set<BlockPos> visited = new HashSet<>();
     private final Set<Item> unavailable = new HashSet<>();
 
+    public int remaining() {
+        return missing.size();
+    }
+
     public void start() {
         running = true;
         wait = scanTimer = stuck = cooldown = 0;
@@ -39,12 +43,13 @@ public class Bot {
         if (!running) return;
         running = false;
         release(mc);
-        MapBot.say("Стоп");
     }
 
     private void release(Minecraft mc) {
         mc.options.keyUp.setDown(false);
         mc.options.keyDown.setDown(false);
+        mc.options.keyLeft.setDown(false);
+        mc.options.keyRight.setDown(false);
         mc.options.keyJump.setDown(false);
     }
 
@@ -102,9 +107,10 @@ public class Bot {
         if (target != null) {
             if (player.getEyePosition().distanceTo(Vec3.atCenterOf(target)) > 3.5) walk(mc, Vec3.atCenterOf(target));
         } else if (under != null) { // стоим на месте блока: отходим
-            look(player, Vec3.atCenterOf(under));
-            if (safe(mc, pos.subtract(forward(player)))) mc.options.keyDown.setDown(true);
-            else mc.options.keyUp.setDown(safe(mc, pos.add(forward(player))));
+            Vec3 c = Vec3.atCenterOf(under);
+            Vec3 away = new Vec3(pos.x - c.x, 0, pos.z - c.z);
+            if (away.lengthSqr() < 0.01) away = new Vec3(1, 0, 0);
+            if (!move(mc, pos.add(away))) move(mc, pos.subtract(away));
         } else if (!haveItems) {
             nextChest(mc, schem);
         } else {
@@ -249,7 +255,6 @@ public class Bot {
         if (player.getEyePosition().distanceTo(center) > 4.0) {
             walk(mc, center);
         } else {
-            look(player, center);
             selectNonBlock(player);
             mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND,
                     new BlockHitResult(center, Direction.UP, chest, false));
@@ -269,17 +274,6 @@ public class Bot {
         wait = 5;
     }
 
-    private void look(LocalPlayer player, Vec3 to) {
-        Vec3 d = to.subtract(player.getEyePosition());
-        player.setYRot((float) Math.toDegrees(Math.atan2(-d.x, d.z)));
-        player.setXRot((float) -Math.toDegrees(Math.atan2(d.y, Math.sqrt(d.x * d.x + d.z * d.z))));
-    }
-
-    private Vec3 forward(LocalPlayer player) {
-        double yaw = Math.toRadians(player.getYRot());
-        return new Vec3(-Math.sin(yaw) * 0.8, 0, Math.cos(yaw) * 0.8);
-    }
-
     // защита от падения: под точкой должен быть блок не ниже чем на 2
     private boolean safe(Minecraft mc, Vec3 p) {
         BlockPos b = BlockPos.containing(p);
@@ -288,16 +282,28 @@ public class Bot {
         return false;
     }
 
-    private void walk(Minecraft mc, Vec3 to) {
+    // идём клавишами WASD относительно взгляда, камеру не трогаем
+    private boolean move(Minecraft mc, Vec3 to) {
         LocalPlayer player = mc.player;
-        look(player, new Vec3(to.x, player.getEyeY(), to.z));
-        if (!safe(mc, player.position().add(forward(player)))) {
+        double want = Math.toDegrees(Math.atan2(player.getX() - to.x, to.z - player.getZ()));
+        double diff = ((want - player.getYRot()) % 360 + 540) % 360 - 180;
+        int step = (int) Math.round(diff / 45); // -4..4, плюс = вправо
+        double yaw = Math.toRadians(player.getYRot() + step * 45);
+        if (!safe(mc, player.position().add(-Math.sin(yaw) * 0.8, 0, Math.cos(yaw) * 0.8))) return false;
+        mc.options.keyUp.setDown(Math.abs(step) <= 1);
+        mc.options.keyDown.setDown(Math.abs(step) >= 3);
+        mc.options.keyRight.setDown(step >= 1 && step <= 3);
+        mc.options.keyLeft.setDown(step <= -1 && step >= -3);
+        return true;
+    }
+
+    private void walk(Minecraft mc, Vec3 to) {
+        if (!move(mc, to)) {
             MapBot.say("Впереди обрыв, останавливаюсь");
             stop(mc);
             return;
         }
-        mc.options.keyUp.setDown(true);
-        if (player.horizontalCollision) {
+        if (mc.player.horizontalCollision) {
             mc.options.keyJump.setDown(true);
             if (++stuck > 100) { MapBot.say("Застрял"); stop(mc); }
         } else {
