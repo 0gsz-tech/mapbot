@@ -71,6 +71,7 @@ public class Bot {
         mc.options.keyRight.setDown(false);
         mc.options.keyJump.setDown(false);
         mc.options.keySprint.setDown(false);
+        mc.options.keyShift.setDown(false);
     }
 
     // Мир схемы Litematica (через reflection, чтобы не подключать её при сборке)

@@ -50,7 +50,7 @@ public class MenuScreen extends Screen {
             MapBot.refillAt = values[next];
             rebuildWidgets();
         });
-        button(7, "Опоры (леса)...", () -> minecraft.setScreen(new Scaffold()));
+        button(7, "Опоры и движение...", () -> minecraft.setScreen(new Scaffold()));
         button(5, "Убрать выделение", () -> {
             MapBot.pos1 = MapBot.pos2 = null;
             rebuildWidgets();
@@ -68,7 +68,7 @@ public class MenuScreen extends Screen {
 
     // настройки временных опор
     static class Scaffold extends Screen {
-        Scaffold() { super(Component.literal("Опоры (леса)")); }
+        Scaffold() { super(Component.literal("Опоры и движение")); }
 
         private void button(int row, String text, Runnable action) {
             addRenderableWidget(Button.builder(Component.literal(text), b -> action.run())
@@ -90,7 +90,19 @@ public class MenuScreen extends Screen {
                 MapBot.removeScaffold = !MapBot.removeScaffold;
                 rebuildWidgets();
             });
-            button(3, "Назад", () -> minecraft.setScreen(new MenuScreen()));
+            button(3, "Полёт в креативе: " + (MapBot.fly ? "да" : "нет"), () -> {
+                MapBot.fly = !MapBot.fly;
+                rebuildWidgets();
+            });
+            button(4, "Красться у края: " + (MapBot.sneakEdge ? "да" : "нет"), () -> {
+                MapBot.sneakEdge = !MapBot.sneakEdge;
+                rebuildWidgets();
+            });
+            button(5, "Элитры, если пути нет: " + (MapBot.elytra ? "да" : "нет"), () -> {
+                MapBot.elytra = !MapBot.elytra;
+                rebuildWidgets();
+            });
+            button(6, "Назад", () -> minecraft.setScreen(new MenuScreen()));
         }
 
         @Override
