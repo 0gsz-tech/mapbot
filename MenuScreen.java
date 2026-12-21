@@ -39,7 +39,7 @@ public class MenuScreen extends Screen {
             rebuildWidgets();
         });
         button(4, "Блоков за раз: " + MapBot.perStep, () -> {
-            MapBot.perStep = MapBot.perStep % 4 + 1;
+            MapBot.perStep = MapBot.perStep % 9 + 1;
             rebuildWidgets();
         });
         button(5, "Убрать выделение", () -> {

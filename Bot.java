@@ -19,8 +19,9 @@ import java.util.*;
 
 public class Bot {
     public boolean running;
-    private int wait, scanTimer, chestTime, stuck, cooldown;
+    private int wait, scanTimer, chestTime, stuck, cooldown, swapSlot;
     private BlockPos chest;
+    private Item wanted;
     private boolean opened;
     private final List<BlockPos> missing = new ArrayList<>();
     private final Set<BlockPos> visited = new HashSet<>();
@@ -34,6 +35,7 @@ public class Bot {
         running = true;
         wait = scanTimer = stuck = cooldown = 0;
         chest = null;
+        wanted = null;
         visited.clear();
         unavailable.clear();
         MapBot.say("Старт");
@@ -51,6 +53,7 @@ public class Bot {
         mc.options.keyLeft.setDown(false);
         mc.options.keyRight.setDown(false);
         mc.options.keyJump.setDown(false);
+        mc.options.keySprint.setDown(false);
     }
 
     // Мир схемы Litematica (через reflection, чтобы не подключать её при сборке)
@@ -72,7 +75,7 @@ public class Bot {
         var menu = player.containerMenu;
         boolean inChest = menu instanceof ChestMenu || menu instanceof ShulkerBoxMenu;
         if (mc.screen != null && !inChest) return;
-        if (wait > 0) { wait--; return; }
+        if (wait > 0 && !inChest) { wait--; return; }
 
         Level schem = schematic();
         if (schem == null) { MapBot.say("Не вижу схему Litematica"); stop(mc); return; }
@@ -89,7 +92,22 @@ public class Bot {
         }
 
         // принтер: ставим всё, до чего достаём, даже на ходу
-        if (print(mc, schem)) return;
+        if (!inChest && print(mc, schem)) return;
+
+        // какой-то блок кончился: сразу идём за ним в сундуки
+        if (scanTimer % 10 == 0 && player.getInventory().getFreeSlot() >= 0) {
+            for (BlockPos p : missing) {
+                Item need = item(schem, p);
+                if (find(player, need) >= 0) continue;
+                if (!MapBot.containers().isEmpty()) {
+                    wanted = need;
+                    nextChest(mc, schem);
+                    return;
+                }
+                break;
+            }
+        }
+        if (missing.isEmpty()) return;
 
         Vec3 pos = player.position();
         BlockPos target = null, under = null;
@@ -112,6 +130,7 @@ public class Bot {
             if (away.lengthSqr() < 0.01) away = new Vec3(1, 0, 0);
             if (!move(mc, pos.add(away))) move(mc, pos.subtract(away));
         } else if (!haveItems) {
+            wanted = item(schem, missing.get(0));
             nextChest(mc, schem);
         } else {
             MapBot.say("Остальные блоки не на что поставить");
@@ -137,7 +156,7 @@ public class Bot {
         Vec3 eye = player.getEyePosition();
         List<BlockPos> near = new ArrayList<>();
         for (BlockPos p : missing)
-            if (eye.distanceToSqr(Vec3.atCenterOf(p)) <= 18) near.add(p);
+            if (eye.distanceToSqr(Vec3.atCenterOf(p)) <= 20) near.add(p);
         near.sort(Comparator.comparingDouble(p -> eye.distanceToSqr(Vec3.atCenterOf(p))));
 
         int placed = 0;
@@ -148,8 +167,9 @@ public class Bot {
             if (slot < 0 || d == null || blocked(mc, schem, target)) continue;
             if (slot >= 9) {
                 if (placed > 0) break;
-                mc.gameMode.handleInventoryMouseClick(player.inventoryMenu.containerId, slot, 7, ClickType.SWAP, player);
-                wait = 3;
+                mc.gameMode.handleInventoryMouseClick(player.inventoryMenu.containerId, slot, swapSlot, ClickType.SWAP, player);
+                swapSlot = (swapSlot + 1) % 9;
+                wait = 1;
                 return true;
             }
             player.getInventory().setSelectedSlot(slot);
@@ -159,7 +179,6 @@ public class Bot {
             mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND, new BlockHitResult(hit, face, base, false));
             player.swing(InteractionHand.MAIN_HAND);
             missing.remove(target);
-            visited.clear();
             placed++;
         }
         if (placed > 0) cooldown = MapBot.delay;
@@ -217,11 +236,10 @@ public class Bot {
         chestTime = 0;
         if (chest != null) return;
         if (sources.isEmpty()) { MapBot.say("Выдели стрелой область с сундуками (левый и правый клик)"); stop(mc); return; }
-        for (BlockPos p : missing) {
-            Item item = item(schem, p);
-            if (find(mc.player, item) < 0 && unavailable.add(item))
-                MapBot.say("Нет в сундуках: " + item.getName(item.getDefaultInstance()).getString());
-        }
+        // обошли все сундуки, а блока нет
+        if (wanted != null && unavailable.add(wanted))
+            MapBot.say("Нет в сундуках: " + wanted.getName(wanted.getDefaultInstance()).getString());
+        wanted = null;
         visited.clear();
     }
 
@@ -229,22 +247,28 @@ public class Bot {
         LocalPlayer player = mc.player;
         if (inChest) {
             opened = true;
-            if (++chestTime < 5) return; // ждём содержимое от сервера
+            // берём сразу, как только сервер прислал содержимое (пустой сундук ждём 8 тиков)
+            boolean loaded = player.containerMenu.slots.stream()
+                    .anyMatch(s -> s.container != player.getInventory() && !s.getItem().isEmpty());
+            if (!loaded && ++chestTime < 8) return;
             Map<Item, Integer> need = new HashMap<>();
             for (BlockPos p : missing) need.merge(item(schem, p), 1, Integer::sum);
+            int limit = Math.max(1, 32 / Math.max(1, need.size())) * 64;
+            need.replaceAll((k, v) -> Math.min(v, limit));
             for (int i = 0; i < 36; i++) {
                 var s = player.getInventory().getItem(i);
                 need.computeIfPresent(s.getItem(), (k, v) -> v - s.getCount());
             }
             var menu = player.containerMenu;
-            if (player.getInventory().getFreeSlot() >= 0) {
-                for (var slot : menu.slots) {
-                    if (slot.container == player.getInventory()) continue;
-                    if (need.getOrDefault(slot.getItem().getItem(), 0) <= 0) continue;
-                    mc.gameMode.handleInventoryMouseClick(menu.containerId, slot.index, 0, ClickType.QUICK_MOVE, player);
-                    wait = 3;
-                    return;
-                }
+            for (var slot : menu.slots) {
+                if (player.getInventory().getFreeSlot() < 0) break;
+                if (slot.container == player.getInventory()) continue;
+                var stack = slot.getItem();
+                Item item = stack.getItem();
+                int count = stack.getCount();
+                if (need.getOrDefault(item, 0) <= 0) continue;
+                mc.gameMode.handleInventoryMouseClick(menu.containerId, slot.index, 0, ClickType.QUICK_MOVE, player);
+                need.merge(item, -count, Integer::sum);
             }
             player.closeContainer();
             finishChest();
@@ -258,7 +282,7 @@ public class Bot {
             selectNonBlock(player);
             mc.gameMode.useItemOn(player, InteractionHand.MAIN_HAND,
                     new BlockHitResult(center, Direction.UP, chest, false));
-            wait = 10;
+            wait = 4;
         }
     }
 
@@ -271,7 +295,11 @@ public class Bot {
     private void finishChest() {
         visited.add(chest);
         chest = null;
-        wait = 5;
+        wait = 1;
+        if (wanted != null && find(Minecraft.getInstance().player, wanted) >= 0) {
+            wanted = null;
+            visited.clear();
+        }
     }
 
     // защита от падения: под точкой должен быть блок не ниже чем на 2
@@ -291,6 +319,7 @@ public class Bot {
         double yaw = Math.toRadians(player.getYRot() + step * 45);
         if (!safe(mc, player.position().add(-Math.sin(yaw) * 0.8, 0, Math.cos(yaw) * 0.8))) return false;
         mc.options.keyUp.setDown(Math.abs(step) <= 1);
+        mc.options.keySprint.setDown(Math.abs(step) <= 1);
         mc.options.keyDown.setDown(Math.abs(step) >= 3);
         mc.options.keyRight.setDown(step >= 1 && step <= 3);
         mc.options.keyLeft.setDown(step <= -1 && step >= -3);

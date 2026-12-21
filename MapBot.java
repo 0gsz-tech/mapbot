@@ -30,9 +30,9 @@ import java.util.Set;
 
 public class MapBot implements ClientModInitializer {
     public static Item tool = Items.ARROW;
-    public static int delay = 4;
+    public static int delay = 0;
     public static BlockPos pos1, pos2;
-    public static int perStep = 1;
+    public static int perStep = 9;
     public static final Set<Item> disabled = new HashSet<>();
     public static final Bot bot = new Bot();
 
