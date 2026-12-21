@@ -1,0 +1,22 @@
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: |
+          mkdir -p src/main/java/com/mapbot src/main/resources/assets/mapbot/lang gradle/wrapper
+          mv *.java src/main/java/com/mapbot/
+          mv fabric.mod.json src/main/resources/
+          mv en_us.json src/main/resources/assets/mapbot/lang/
+          mv gradle-wrapper.jar gradle-wrapper.properties gradle/wrapper/
+          sh gradlew build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mapbot
+          path: build/libs/*.jar
