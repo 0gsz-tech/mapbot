@@ -32,6 +32,8 @@ public class MapBot implements ClientModInitializer {
     public static Item tool = Items.ARROW;
     public static int delay = 0;
     public static int refillAt = 0;
+    public static boolean scaffold = true, removeScaffold = true;
+    public static Item scaffoldItem = Items.COBBLESTONE;
     public static BlockPos pos1, pos2;
     public static int perStep = 9;
     public static final Set<Item> disabled = new HashSet<>();

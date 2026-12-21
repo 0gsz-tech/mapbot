@@ -50,6 +50,7 @@ public class MenuScreen extends Screen {
             MapBot.refillAt = values[next];
             rebuildWidgets();
         });
+        button(7, "Опоры (леса)...", () -> minecraft.setScreen(new Scaffold()));
         button(5, "Убрать выделение", () -> {
             MapBot.pos1 = MapBot.pos2 = null;
             rebuildWidgets();
@@ -64,6 +65,43 @@ public class MenuScreen extends Screen {
 
     @Override
     public boolean isPauseScreen() { return false; }
+
+    // настройки временных опор
+    static class Scaffold extends Screen {
+        Scaffold() { super(Component.literal("Опоры (леса)")); }
+
+        private void button(int row, String text, Runnable action) {
+            addRenderableWidget(Button.builder(Component.literal(text), b -> action.run())
+                    .bounds(width / 2 - 120, 45 + row * 24, 240, 20).build());
+        }
+
+        @Override
+        protected void init() {
+            button(0, "Строить опоры для висящих блоков: " + (MapBot.scaffold ? "да" : "нет"), () -> {
+                MapBot.scaffold = !MapBot.scaffold;
+                rebuildWidgets();
+            });
+            button(1, "Блок для опор: " + MapBot.scaffoldItem.getName(new ItemStack(MapBot.scaffoldItem)).getString() + " (из руки)", () -> {
+                var stack = minecraft.player.getMainHandItem();
+                if (!stack.isEmpty()) MapBot.scaffoldItem = stack.getItem();
+                rebuildWidgets();
+            });
+            button(2, "Убирать опоры в конце: " + (MapBot.removeScaffold ? "да" : "нет"), () -> {
+                MapBot.removeScaffold = !MapBot.removeScaffold;
+                rebuildWidgets();
+            });
+            button(3, "Назад", () -> minecraft.setScreen(new MenuScreen()));
+        }
+
+        @Override
+        public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
+            super.render(g, mouseX, mouseY, delta);
+            g.drawCenteredString(font, title, width / 2, 22, 0xFFFFFFFF);
+        }
+
+        @Override
+        public boolean isPauseScreen() { return false; }
+    }
 
     // список блоков схемы: клик включает и выключает блок
     static class Blocks extends Screen {

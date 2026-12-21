@@ -9,6 +9,7 @@ import net.minecraft.world.inventory.ChestMenu;
 import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.inventory.ShulkerBoxMenu;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.AABB;
@@ -26,6 +27,10 @@ public class Bot {
     private final Set<BlockPos> skipped = new HashSet<>(); // куда не смогли дойти
     private BlockPos lastTarget;
     private int quiet;
+    private final List<BlockPos> plan = new ArrayList<>();      // опоры, которые ещё надо поставить (по порядку)
+    private final List<BlockPos> scaffolds = new ArrayList<>(); // уже поставленные опоры
+    private BlockPos planFor;
+    private boolean cleaning;
     private int idle, skipTimer;
     private final Set<Item> exhausted = new HashSet<>(); // в сундуках больше нет запаса
     private boolean opened;
@@ -46,6 +51,9 @@ public class Bot {
         unavailable.clear();
         exhausted.clear();
         skipped.clear();
+        plan.clear();
+        planFor = null;
+        cleaning = false;
         walker.reset();
         MapBot.say("Старт");
     }
@@ -90,14 +98,34 @@ public class Bot {
         if (schem == null) { MapBot.say("Не вижу схему Litematica"); stop(mc); return; }
 
         if (--scanTimer <= 0) { scan(mc, schem); scanTimer = 40; }
+        if (!plan.isEmpty()) {
+            BlockPos h = plan.get(0);
+            if (!mc.level.getBlockState(h).canBeReplaced()) {
+                scaffolds.add(h);
+                plan.remove(0);
+                if (plan.isEmpty()) planFor = null;
+            } else if (skipped.contains(h)) {
+                plan.clear();
+                if (planFor != null) skipped.add(planFor);
+                planFor = null;
+                MapBot.say("Не смог построить опору, пропускаю блок");
+            }
+        }
+        if (!plan.isEmpty() && !missing.contains(plan.get(0))) missing.add(0, plan.get(0));
         missing.removeIf(p -> !needs(mc, schem, p));
         if (++skipTimer > 600) { skipped.clear(); skipTimer = 0; }
 
         if (chest != null) { refill(mc, schem, inChest); return; }
 
+        if (!missing.isEmpty()) cleaning = false;
         if (missing.isEmpty()) {
-            scan(mc, schem);
-            if (missing.isEmpty()) { MapBot.say("Рядом всё построено (или схема не загружена)"); stop(mc); }
+            if (!cleaning) scan(mc, schem);
+            if (missing.isEmpty()) {
+                scaffolds.removeIf(p -> mc.level.getBlockState(p).canBeReplaced());
+                if (MapBot.removeScaffold && !scaffolds.isEmpty() && plan.isEmpty()) { cleanup(mc); return; }
+                MapBot.say("Рядом всё построено (или схема не загружена)");
+                stop(mc);
+            }
             return;
         }
 
@@ -143,10 +171,88 @@ public class Bot {
         } else if (!haveItems) {
             wanted = item(schem, missing.get(0));
             nextChest(mc, schem);
+        } else if (MapBot.scaffold && plan.isEmpty() && planScaffold(mc, schem)) {
+            // план опор составлен или блок пропущен, продолжаем
+        } else if (!plan.isEmpty()) {
+            if (find(player, MapBot.scaffoldItem) < 0) {
+                plan.clear();
+                if (planFor != null) skipped.add(planFor);
+                planFor = null;
+                MapBot.say("Кончились блоки для опор");
+            }
         } else {
-            MapBot.say("Не могу дойти или не на что поставить остальные блоки");
+            MapBot.say("Не могу дойти, или блоки висят без опоры");
             stop(mc);
         }
+    }
+
+    // убираем временные опоры: сначала самые верхние
+    private void cleanup(Minecraft mc) {
+        BlockPos s = scaffolds.stream().max(Comparator.comparingInt(BlockPos::getY)).orElse(null);
+        if (s == null) return;
+        cleaning = true;
+        walker.freeze = false;
+        if (mc.player.getEyePosition().distanceTo(Vec3.atCenterOf(s)) > 4.0) {
+            if (!walker.go(mc, s, 3.8)) scaffolds.remove(s);
+            return;
+        }
+        mc.gameMode.continueDestroyBlock(s, Direction.UP);
+        mc.player.swing(InteractionHand.MAIN_HAND);
+    }
+
+    // для блока без опоры ищем цепочку пустых клеток вниз/вбок до ближайшей опоры
+    private boolean planScaffold(Minecraft mc, Level schem) {
+        LocalPlayer player = mc.player;
+        BlockPos pick = null;
+        double best = Double.MAX_VALUE;
+        for (BlockPos p : missing) {
+            if (skipped.contains(p) || find(player, item(schem, p)) < 0 || support(mc, p) != null) continue;
+            double d = p.getY() * 100000.0 + p.distToCenterSqr(player.position());
+            if (d < best) { best = d; pick = p; }
+        }
+        if (pick == null) return false;
+        if (find(player, MapBot.scaffoldItem) < 0) {
+            MapBot.say("Положи в инвентарь блок для опор: " + MapBot.scaffoldItem.getName(new ItemStack(MapBot.scaffoldItem)).getString());
+            return false;
+        }
+        List<BlockPos> chain = planChain(mc, schem, pick);
+        if (chain == null) {
+            skipped.add(pick);
+            MapBot.say("Не нашёл, как подпереть блок " + pick.toShortString());
+            return true;
+        }
+        plan.addAll(chain);
+        planFor = pick;
+        MapBot.say("Опоры: " + chain.size() + " бл.");
+        return true;
+    }
+
+    private List<BlockPos> planChain(Minecraft mc, Level schem, BlockPos t) {
+        record St(BlockPos p, int cost) {}
+        PriorityQueue<St> queue = new PriorityQueue<>(Comparator.comparingInt(St::cost));
+        Map<BlockPos, BlockPos> parent = new HashMap<>();
+        Map<BlockPos, Integer> cost = new HashMap<>();
+        queue.add(new St(t, 0));
+        cost.put(t, 0);
+        for (int i = 0; i < 4000 && !queue.isEmpty(); i++) {
+            St cur = queue.poll();
+            if (cur.cost() > cost.getOrDefault(cur.p(), Integer.MAX_VALUE)) continue;
+            if (!cur.p().equals(t) && support(mc, cur.p()) != null) {
+                List<BlockPos> chain = new ArrayList<>(); // от земли к блоку
+                for (BlockPos c = cur.p(); !c.equals(t); c = parent.get(c)) chain.add(c);
+                return chain;
+            }
+            for (Direction d : Direction.values()) {
+                BlockPos next = cur.p().relative(d);
+                int c = cur.cost() + (d == Direction.DOWN ? 1 : d == Direction.UP ? 4 : 2); // снизу дешевле
+                if (c > 40 || c >= cost.getOrDefault(next, Integer.MAX_VALUE)) continue;
+                if (!mc.level.getBlockState(next).canBeReplaced() || !schem.getBlockState(next).isAir()) continue;
+                cost.put(next, c);
+                parent.put(next, cur.p());
+                queue.add(new St(next, c));
+            }
+        }
+        return null;
     }
 
     private Direction support(Minecraft mc, BlockPos p) {
@@ -215,6 +321,7 @@ public class Bot {
     }
 
     private Item item(Level schem, BlockPos p) {
+        if (!plan.isEmpty() && p.equals(plan.get(0))) return MapBot.scaffoldItem;
         return schem.getBlockState(p).getBlock().asItem();
     }
 
