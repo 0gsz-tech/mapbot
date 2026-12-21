@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "mapbot",
+  "version": "${version}",
+  "name": "MapArt Bot",
+  "environment": "client",
+  "entrypoints": { "client": ["com.mapbot.MapBot"] },
+  "depends": { "minecraft": "1.21.11", "fabric-api": "*", "litematica": "*" }
+}
